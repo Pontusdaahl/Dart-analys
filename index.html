@@ -9,11 +9,27 @@
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
-  <!-- Startsida -->
-  <section id="setup" class="screen active">
+  <!-- 1. Start: välj video -->
+  <section id="home" class="screen active">
     <div class="setup-wrap">
       <h1>Dart-analys <span class="tag">prototyp</span></h1>
-      <p class="lead">Filmar ditt kast från sidan, mäter tekniken och visar resultat automatiskt efter varje runda.</p>
+      <p class="lead">Filma en runda från sidan, ladda upp videon, klicka ut var pilarna satt – så analyseras varje kast.</p>
+
+      <label class="button primary big file" id="pick-video">🎥 Välj eller filma video
+        <input id="file-video" type="file" accept="video/*" hidden>
+      </label>
+      <p id="home-status" class="muted"></p>
+
+      <div class="card">
+        <h2>Så filmar du</h2>
+        <ol class="howto">
+          <li>Mobilen på stativ <b>rakt från sidan</b>, på samma sida som kastarmen, ca <b>2,5–3 m bort</b> i axelhöjd.</li>
+          <li><b>Hela kroppen ska synas</b> – fötterna också (används för att räkna om till cm).</li>
+          <li>Starta inspelningen, <b>kasta dina pilar</b> i lugn takt, stoppa inspelningen.</li>
+          <li>Filma gärna i <b>60 bilder/s</b> (Inställningar → Kamera → Spela in video). Det ger säkrare release-värden.</li>
+          <li>Ladda upp videon här och klicka ut var pilarna satt – i den ordning du kastade dem.</li>
+        </ol>
+      </div>
 
       <div class="card">
         <h2>Inställningar</h2>
@@ -24,7 +40,7 @@
           <label>Din längd (cm)
             <input id="set-height" type="number" min="120" max="230" step="1" value="180">
           </label>
-          <label>Pilar per runda
+          <label>Pilar per video
             <input id="set-darts" type="number" min="1" max="9" step="1" value="3">
           </label>
           <label>Mål
@@ -32,6 +48,13 @@
           </label>
           <label>Kastavstånd
             <select id="set-oche"><option value="steel">2,37 m (stålspets)</option><option value="soft">2,44 m (soft-tip)</option></select>
+          </label>
+          <label>Videotyp
+            <select id="set-slowmo">
+              <option value="1">Vanlig (spelas upp i normal fart)</option>
+              <option value="4">Spelas upp 4× långsammare (slow-mo 120)</option>
+              <option value="8">Spelas upp 8× långsammare (slow-mo 240)</option>
+            </select>
           </label>
           <label>Skelettmodell
             <select id="set-model">
@@ -43,58 +66,55 @@
         </div>
       </div>
 
-      <div class="card">
-        <h2>Så placerar du mobilen</h2>
-        <ol class="howto">
-          <li><b>Rakt från sidan</b>, vinkelrätt mot kastriktningen, på den sida där kastarmen är.</li>
-          <li>Ca <b>2,5–3 m bort</b>, kameran i <b>axel-/armbågshöjd</b>.</li>
-          <li><b>Hela kroppen ska synas</b>, från fötterna till handen när armen är utsträckt (benen används för att räkna om till cm).</li>
-          <li>Bra ljus, lugn bakgrund, inga andra personer i bild.</li>
-          <li>Kasta som vanligt. Efter varje runda med pilar kommer resultatet upp av sig självt.</li>
-        </ol>
-      </div>
-
       <div class="actions">
-        <button id="btn-camera" class="primary big">Starta kamera</button>
-        <label class="button secondary big file">Analysera video…
-          <input id="file-video" type="file" accept="video/*" hidden>
-        </label>
+        <button id="btn-history" class="secondary">Historik och trender</button>
       </div>
-      <p id="setup-status" class="muted"></p>
-      <p class="muted small">All analys sker i din telefon – ingen video skickas någonstans. <a href="#" id="link-kb">Vad bygger analysen på?</a></p>
+      <p class="muted small">All analys sker i din telefon – videon laddas aldrig upp någonstans. <a href="#" id="link-kb">Vad bygger analysen på?</a></p>
     </div>
   </section>
 
-  <!-- Livevy -->
-  <section id="live" class="screen">
+  <!-- 2. Markera träffar -->
+  <section id="mark" class="screen">
+    <div class="mark-wrap">
+      <div class="mark-head">
+        <div>
+          <div class="headline" id="mark-title">Var satt pil 1?</div>
+          <div class="muted" id="mark-help">Tryck nära pilen – tavlan zoomar in – tryck exakt där den satt.</div>
+        </div>
+      </div>
+      <div id="board-picker"></div>
+      <div id="mark-list" class="hit-list"></div>
+      <div class="res-actions">
+        <button id="btn-mark-undo" class="secondary">Ångra</button>
+        <button id="btn-mark-miss" class="secondary">Miss (utanför)</button>
+        <button id="btn-mark-skip" class="secondary">Hoppa över</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. Analys -->
+  <section id="analyze" class="screen">
     <div id="stage">
       <video id="video" playsinline muted></video>
       <canvas id="overlay"></canvas>
     </div>
     <div id="hud">
       <div class="hud-top">
-        <div id="hud-status" class="pill"><span class="dot"></span><span class="txt">Startar…</span></div>
+        <div id="hud-status" class="pill"><span class="dot"></span><span class="txt">Förbereder…</span></div>
         <div id="hud-count" class="pill count">Kast 0/3</div>
       </div>
       <div id="hud-checks" class="checks"></div>
       <div id="hud-flash" class="flash"></div>
+      <div class="progress"><span id="progress-bar"></span></div>
       <div class="hud-bottom">
-        <button id="btn-undo" class="ghost">Ångra kast</button>
-        <button id="btn-show" class="ghost">Senaste resultat</button>
-        <button id="btn-session" class="ghost">Session</button>
-        <button id="btn-stop" class="ghost">Avsluta</button>
+        <button id="btn-cancel" class="ghost">Avbryt</button>
       </div>
       <div id="hud-debug" class="debug hidden"></div>
     </div>
   </section>
 
-  <!-- Resultat för en runda (läggs över livevyn) -->
   <section id="results" class="overlay-panel hidden" aria-live="polite"></section>
-
-  <!-- Sessionsöversikt -->
   <section id="session" class="overlay-panel hidden"></section>
-
-  <!-- Kunskapsbas -->
   <section id="kb" class="overlay-panel hidden"></section>
 
   <script type="module" src="js/app.js"></script>

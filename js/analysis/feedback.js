@@ -2,12 +2,13 @@
 // Varje punkt har evidensnivå och källor (se js/knowledge.js och docs/KUNSKAPSBAS.md).
 
 import { FOCUS_TIP } from '../knowledge.js';
+import { insightText } from './insights.js';
 
 const f1 = (x) => (Number.isFinite(x) ? x.toFixed(1).replace('.', ',') : '–');
 const f0 = (x) => (Number.isFinite(x) ? Math.round(x).toString() : '–');
 
 /** Returnerar {headline, items: [{title, text, evidence, sources, priority, tone}], focusTip} */
-export function buildFeedback(evaluation, throws) {
+export function buildFeedback(evaluation, throws, insights = null) {
   const { byKey, board, usingReference } = evaluation;
   const items = [];
   const n = throws.length;
@@ -109,6 +110,58 @@ export function buildFeedback(evaluation, throws) {
         tone: 'info',
       });
     }
+  }
+
+  // 6) Träffbild: förklara kastet som hamnade längst ifrån de andra i höjdled med release-fysiken.
+  const hits = throws.map((t) => t.hit).filter((h) => h && !h.miss && Number.isFinite(h.dy));
+  if (hits.length >= 2 && hits.length === throws.filter((t) => t.hit && !t.hit.miss).length) {
+    const withHit = throws.filter((t) => t.hit && !t.hit.miss);
+    const meanDy = withHit.reduce((a, t) => a + t.hit.dy, 0) / withHit.length;
+    let odd = withHit[0];
+    for (const t of withHit) if (Math.abs(t.hit.dy - meanDy) > Math.abs(odd.hit.dy - meanDy)) odd = t;
+    const off = odd.hit.dy - meanDy; // mm
+    const idx = throws.indexOf(odd);
+    if (Math.abs(off) >= 25) {
+      // Vilken release-parameter avvek mest åt "rätt" håll, omräknat till mm på tavlan?
+      const others = withHit.filter((t) => t !== odd);
+      const avg = (k) => others.reduce((a, t) => a + t.metrics[k], 0) / others.length;
+      const cand = [
+        { k: 'releaseAngle', name: 'utgångsvinkel', unit: '°', mm: (odd.metrics.releaseAngle - avg('releaseAngle')) * sens.perDeg * 10 },
+        { k: 'releaseSpeed', name: 'fart', unit: 'm/s', mm: ((odd.metrics.releaseSpeed - avg('releaseSpeed')) / avg('releaseSpeed')) * 100 * sens.perPct * 10 },
+        { k: 'releaseHeight', name: 'releasehöjd', unit: 'cm', mm: (odd.metrics.releaseHeight - avg('releaseHeight')) * 10 },
+      ].filter((c) => Number.isFinite(c.mm) && Math.sign(c.mm) === Math.sign(off) && Math.abs(c.mm) >= 10);
+      cand.sort((a, b) => Math.abs(b.mm) - Math.abs(a.mm));
+      const dir = off > 0 ? 'högre' : 'lägre';
+      let text = `Pil ${idx + 1} satt ${f0(Math.abs(off) / 10)} cm ${dir} än snittet av de andra.`;
+      if (cand.length) {
+        const c = cand[0];
+        const diff = odd.metrics[c.k] - avg(c.k);
+        text += ` Det stämmer med att ${c.name}en var ${diff > 0 ? 'högre' : 'lägre'} (${diff > 0 ? '+' : ''}${c.k === 'releaseSpeed' ? diff.toFixed(2).replace('.', ',') : f1(diff)} ${c.unit}), vilket enligt kastbanefysiken ensamt skulle flytta träffen ca ${f0(Math.abs(c.mm) / 10)} cm ${dir}. (Skillnaden i storlek beror på mätosäkerhet och att andra delar av kastet kompenserar.)`;
+      } else {
+        text += ' Inget release-värde förklarar skillnaden tydligt – det kan vara handledsknäppen (syns inte i 2D) eller mätosäkerhet.';
+      }
+      items.push({
+        title: `Pil ${idx + 1} hamnade ${dir}`,
+        text,
+        evidence: cand.length ? 'physics' : 'data',
+        sources: ['physics'],
+        priority: 9 + Math.abs(off) / 20,
+        tone: 'info',
+      });
+    }
+  }
+
+  // 7) Samband från din historik (kräver många kast med träffar).
+  if (insights?.items?.length) {
+    const it = insights.items[0];
+    items.push({
+      title: 'Från din historik',
+      text: insightText(it) + (it.physics ? ' Det är vad fysiken förutsäger – den här parametern är värd att hålla jämn.' : ' Ett samband i dina data, inte bevisad orsak.'),
+      evidence: it.physics ? 'physics' : 'data',
+      sources: it.physics ? ['physics'] : [],
+      priority: 6 + Math.abs(it.r) * 4,
+      tone: 'info',
+    });
   }
 
   items.sort((a, b) => b.priority - a.priority);

@@ -4,6 +4,7 @@ export const EVIDENCE = {
   research: { label: 'Forskning', cls: 'ev-research' },
   physics: { label: 'Fysik', cls: 'ev-physics' },
   coaching: { label: 'Tränarpraxis', cls: 'ev-coaching' },
+  data: { label: 'Dina data', cls: 'ev-data' },
 };
 
 export const SOURCES = {

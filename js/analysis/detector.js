@@ -157,6 +157,14 @@ export class ThrowDetector {
     return res;
   }
 
+  /** Avslutar en ev. väntande kandidat (t.ex. när videon tar slut). */
+  flush() {
+    if (!this.pending) return null;
+    const res = this.finalize(this.pending);
+    this.pending = null;
+    return res?.ok ? res.throw : null;
+  }
+
   /** Råa skelettdata för ett tidsintervall (för export/felsökning). */
   rawWindow(t0, t1) {
     return this.frames

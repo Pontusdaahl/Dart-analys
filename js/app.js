@@ -1,10 +1,12 @@
-// Huvudprogram: kamera/video -> skelett -> kastdetektering -> resultat per runda.
+// Huvudprogram: välj video -> klicka ut träffar -> analysera varje bildruta -> resultat per runda.
 
 import { createPoseLandmarker, detect } from './pose.js';
 import { ThrowDetector } from './analysis/detector.js';
 import { evaluateRound, buildReference } from './analysis/metrics.js';
 import { buildFeedback } from './analysis/feedback.js';
+import { enrichHit, computeInsights } from './analysis/insights.js';
 import { drawSkeleton, drawTrail, THROW_COLORS } from './ui/draw.js';
+import { BoardPicker } from './ui/board.js';
 import { renderRound, renderSession, renderKnowledge } from './ui/results.js';
 import { BOARD } from './knowledge.js';
 
@@ -13,8 +15,9 @@ const DEBUG = new URLSearchParams(location.search).has('debug');
 
 // ---------- Inställningar ----------
 const SETTINGS_KEY = 'dartanalys.settings.v1';
-const defaults = { hand: 'right', heightCm: 180, darts: 3, target: 't20', oche: 'steel', model: 'full' };
-let settings = { ...defaults, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+const HISTORY_KEY = 'dartanalys.history.v1';
+const defaults = { hand: 'right', heightCm: 180, darts: 3, target: 't20', oche: 'steel', model: 'full', slowmo: 1 };
+const settings = { ...defaults, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
 
 function analysisSettings() {
   return {
@@ -27,39 +30,61 @@ function analysisSettings() {
 }
 
 function bindSettings() {
-  const map = { hand: '#set-hand', heightCm: '#set-height', darts: '#set-darts', target: '#set-target', oche: '#set-oche', model: '#set-model' };
+  const map = { hand: '#set-hand', heightCm: '#set-height', darts: '#set-darts', target: '#set-target', oche: '#set-oche', model: '#set-model', slowmo: '#set-slowmo' };
   for (const [k, sel] of Object.entries(map)) {
     const el = $(sel);
-    el.value = settings[k];
+    el.value = String(settings[k]);
     el.addEventListener('change', () => {
-      settings[k] = el.type === 'number' ? +el.value : el.value;
+      settings[k] = el.type === 'number' || k === 'slowmo' ? +el.value : el.value;
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-      detector?.setSettings(analysisSettings());
     });
+  }
+}
+
+// ---------- Historik ----------
+const session = { rounds: loadHistory() };
+
+function loadHistory() {
+  try {
+    const h = JSON.parse(localStorage.getItem(HISTORY_KEY) || '{}');
+    return (h.rounds || []).map((r) => ({ ...r, throws: r.throws.map((t) => ({ ...t, thumbs: [] })) }));
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory() {
+  const slim = session.rounds.map((r) => ({
+    index: r.index, date: r.date, headline: r.headline, hits: r.hits, target: r.target, notes: r.notes,
+    throws: r.throws.map((t) => ({
+      tRelease: t.tRelease, direction: t.direction, metrics: t.metrics, path: t.path, release: t.release,
+      back: t.back, phases: t.phases, quality: t.quality, excluded: !!t.excluded, hit: t.hit,
+    })),
+  }));
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify({ version: 1, rounds: slim }));
+  } catch (e) {
+    console.warn('Kunde inte spara historik', e);
   }
 }
 
 // ---------- Tillstånd ----------
 let landmarker = null;
 let detector = null;
-let video = $('#video');
-let overlay = $('#overlay');
-let octx = overlay.getContext('2d');
+const video = $('#video');
+const overlay = $('#overlay');
+const octx = overlay.getContext('2d');
 let running = false;
-let source = 'camera';
-let stream = null;
-let wakeLock = null;
+let cancelled = false;
 let lastTs = 0;
-let fpsEst = 0;
-let lastFrameT = 0;
 let lastLm = null;
 let lastSide = null;
+let found = [];
+let pendingFile = null;
+let picker = null;
+let editRound = null;
 
-const session = { rounds: [], started: new Date().toISOString() };
-let current = []; // kast i pågående runda
-let shownRound = null;
-
-// Ringbuffert med små bilder för miniatyrer (ca 1,8 s).
+// Ringbuffert med små bilder för miniatyrer.
 const SNAP_MAX = 64;
 const snaps = [];
 const snapPool = [];
@@ -67,127 +92,188 @@ let lastSnapT = -1;
 
 // ---------- Start ----------
 bindSettings();
-$('#btn-camera').addEventListener('click', () => start('camera'));
 $('#file-video').addEventListener('change', (e) => {
   const f = e.target.files?.[0];
-  if (f) start('file', f);
+  e.target.value = '';
+  if (!f) return;
+  pendingFile = f;
+  openMarking(null);
+  // Ladda modellen i bakgrunden medan träffarna markeras.
+  ensureModel().catch((err) => console.error(err));
 });
 $('#link-kb').addEventListener('click', (e) => { e.preventDefault(); openKnowledge(); });
-$('#btn-stop').addEventListener('click', stop);
-$('#btn-undo').addEventListener('click', undoThrow);
-$('#btn-show').addEventListener('click', () => { if (session.rounds.length) showRound(session.rounds.at(-1)); else flash('Inga rundor än'); });
-$('#btn-session').addEventListener('click', openSession);
+$('#btn-history').addEventListener('click', openSession);
+$('#btn-cancel').addEventListener('click', () => { cancelled = true; });
+$('#btn-mark-undo').addEventListener('click', () => picker?.undo());
+$('#btn-mark-miss').addEventListener('click', () => picker?.miss());
+$('#btn-mark-skip').addEventListener('click', () => finishMarking([]));
 if (DEBUG) $('#hud-debug').classList.remove('hidden');
-
-function setStatus(msg) { $('#setup-status').textContent = msg; }
-
-async function start(src, file) {
-  source = src;
-  try {
-    if (!landmarker || landmarker.modelName !== settings.model) {
-      landmarker?.close?.();
-      landmarker = await createPoseLandmarker(settings.model, setStatus);
-      landmarker.modelName = settings.model;
-    }
-    setStatus('Startar video…');
-    if (src === 'camera') {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } },
-      });
-      video.srcObject = stream;
-      video.loop = false;
-    } else {
-      video.srcObject = null;
-      video.src = URL.createObjectURL(file);
-      video.loop = false;
-      video.playbackRate = 0.5; // långsammare uppspelning = fler analyserade bilder per sekund video
-    }
-    await video.play();
-    await new Promise((r) => (video.readyState >= 2 ? r() : video.addEventListener('loadeddata', r, { once: true })));
-    overlay.width = video.videoWidth;
-    overlay.height = video.videoHeight;
-    detector = new ThrowDetector(analysisSettings());
-    current = [];
-    snaps.length = 0;
-    lastTs = 0;
-    lastFrameT = -1;
-    fpsEst = 0;
-    showScreen('live');
-    updateCount();
-    running = true;
-    requestWakeLock();
-    scheduleFrame();
-    setStatus('');
-    if (src === 'file') video.addEventListener('ended', () => { flash('Videon är slut'); if (current.length) finishRound(); }, { once: true });
-  } catch (err) {
-    console.error(err);
-    setStatus('Kunde inte starta: ' + (err?.message || err));
-  }
-}
-
-function stop() {
-  running = false;
-  stream?.getTracks().forEach((t) => t.stop());
-  stream = null;
-  video.pause();
-  wakeLock?.release?.();
-  hidePanels();
-  showScreen('setup');
-}
-
-async function requestWakeLock() {
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* inte kritiskt */ }
-}
 
 function showScreen(id) {
   document.querySelectorAll('.screen').forEach((s) => s.classList.toggle('active', s.id === id));
+  hidePanels();
 }
 
-// ---------- Bildloop ----------
-function scheduleFrame() {
-  if (!running) return;
-  if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) video.requestVideoFrameCallback(onFrame);
-  else requestAnimationFrame(() => onFrame(performance.now(), { mediaTime: video.currentTime }));
+function hidePanels() {
+  ['#results', '#session', '#kb'].forEach((s) => $(s).classList.add('hidden'));
 }
 
-function onFrame(now, meta) {
-  if (!running) return;
+let modelPromise = null;
+function ensureModel() {
+  if (landmarker && landmarker.modelName === settings.model) return Promise.resolve(landmarker);
+  if (modelPromise && modelPromise.modelName === settings.model) return modelPromise;
+  const p = createPoseLandmarker(settings.model, (msg) => { $('#home-status').textContent = msg; }).then((lm) => {
+    landmarker?.close?.();
+    landmarker = lm;
+    landmarker.modelName = settings.model;
+    $('#home-status').textContent = '';
+    return lm;
+  });
+  p.modelName = settings.model;
+  modelPromise = p;
+  return p;
+}
+
+// ---------- Markera träffar ----------
+function openMarking(round) {
+  editRound = round;
+  const count = round ? round.throws.filter((t) => !t.excluded).length || settings.darts : settings.darts;
+  showScreen('mark');
+  picker = new BoardPicker($('#board-picker'), {
+    count,
+    colors: THROW_COLORS,
+    onChange: (hits) => updateMarkUi(hits, count),
+    onZoom: (z) => { $('#mark-help').textContent = z ? 'Tryck exakt där pilen satt (Ångra = zooma ut).' : 'Tryck nära pilen – tavlan zoomar in – tryck exakt där den satt.'; },
+    onDone: (hits) => setTimeout(() => finishMarking(hits), 500),
+  });
+  $('#btn-mark-skip').textContent = round ? 'Avbryt' : 'Hoppa över';
+  updateMarkUi([], count);
+}
+
+function updateMarkUi(hits, count) {
+  const done = hits.length >= count;
+  $('#mark-title').textContent = done ? 'Klart!' : `Var satt pil ${hits.length + 1}?`;
+  $('#mark-list').innerHTML = hits
+    .map((h, i) => `<span><i style="background:${THROW_COLORS[i % THROW_COLORS.length]}"></i>${i + 1}: ${enrichHit(h, settings.target).label}</span>`)
+    .join('') + (hits.length ? `<span>Summa ${hits.reduce((a, h) => a + enrichHit(h, settings.target).score, 0)}</span>` : '');
+}
+
+function finishMarking(hits) {
+  if (editRound) {
+    const r = editRound;
+    editRound = null;
+    if (hits.length) { r.hits = hits; pairHits(r); saveHistory(); }
+    showScreen('analyze');
+    showRound(r);
+    return;
+  }
+  analyzeVideo(pendingFile, hits);
+}
+
+// ---------- Videoanalys ----------
+async function analyzeVideo(file, hits) {
+  showScreen('analyze');
+  setHud('Laddar skelettmodell…', 'warn');
+  $('#progress-bar').style.width = '0%';
+  cancelled = false;
+  found = [];
+  snaps.length = 0;
+  lastSnapT = -1;
+  lastTs = 0;
+  updateCount();
   try {
-    // Tid i sekunder: videons egen tid (stämmer även vid långsam uppspelning).
-    // Kamera: bildens fångsttid om webbläsaren ger den, annars visningstid.
-    const t = source === 'file' ? meta.mediaTime ?? video.currentTime : (meta.captureTime ?? meta.expectedDisplayTime ?? now) / 1000;
-    if (t <= lastFrameT) { scheduleFrame(); return; }
-    let ts = Math.round(performance.now());
-    if (ts <= lastTs) ts = lastTs + 1;
-    lastTs = ts;
-    const lm = detect(landmarker, video, ts);
-    const dt = t - lastFrameT;
-    if (dt > 0 && dt < 1) fpsEst = fpsEst ? fpsEst * 0.9 + (1 / dt) * 0.1 : 1 / dt;
-    lastFrameT = t;
-
-    const res = detector.push({ t, lm, w: video.videoWidth, h: video.videoHeight });
-    lastLm = lm;
-    lastSide = detector.tracker.prev?.side || null;
-    storeSnap(t, lm, lastSide);
-    drawLive(res);
-    updateHud(res);
-    if (res.throw) onThrow(res.throw);
-    if (DEBUG && res.rejected) console.log('avvisat kast:', res.rejected.reason);
+    await ensureModel();
+    video.srcObject = null;
+    video.src = URL.createObjectURL(file);
+    video.muted = true;
+    await new Promise((res, rej) => {
+      if (video.readyState >= 1) return res();
+      video.addEventListener('loadedmetadata', res, { once: true });
+      video.addEventListener('error', () => rej(new Error('Videon kunde inte läsas (format?)')), { once: true });
+    });
+    overlay.width = video.videoWidth;
+    overlay.height = video.videoHeight;
+    detector = new ThrowDetector(analysisSettings());
+    setHud('Analyserar…', 'ok');
+    running = true;
+    if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) await runPlayback();
+    else await runSeeking();
+    running = false;
+    if (cancelled) { showScreen('home'); return; }
+    const last = detector.flush();
+    if (last) addThrow(last);
+    finishRound(hits);
   } catch (err) {
     console.error(err);
+    running = false;
+    showScreen('home');
+    $('#home-status').textContent = 'Kunde inte analysera: ' + (err?.message || err);
   }
-  scheduleFrame();
+}
+
+/** Spelar upp videon långsamt och analyserar varje visad bildruta. Sänker farten om bildrutor hoppas över. */
+function runPlayback() {
+  return new Promise((resolve) => {
+    let rate = 0.35;
+    let lastPresented = -1;
+    let seen = 0, dropped = 0;
+    video.playbackRate = rate;
+    video.currentTime = 0;
+    const done = () => { video.pause(); resolve(); };
+    video.addEventListener('ended', done, { once: true });
+    const step = (now, meta) => {
+      if (cancelled) { done(); return; }
+      if (lastPresented >= 0 && meta.presentedFrames > lastPresented + 1) dropped += meta.presentedFrames - lastPresented - 1;
+      lastPresented = meta.presentedFrames;
+      seen++;
+      processFrame(meta.mediaTime);
+      if (seen % 15 === 0) {
+        const dropRate = dropped / (seen + dropped);
+        if (dropRate > 0.05 && rate > 0.06) { rate *= 0.7; video.playbackRate = rate; }
+        else if (dropRate === 0 && rate < 1) { rate = Math.min(1, rate * 1.15); video.playbackRate = rate; }
+        seen = 0; dropped = 0;
+      }
+      if (!video.ended) video.requestVideoFrameCallback(step);
+    };
+    video.requestVideoFrameCallback(step);
+    video.play().catch(() => done());
+  });
+}
+
+/** Reserv: stega genom videon med sökningar (1/60 s). */
+async function runSeeking() {
+  const dt = 1 / 60;
+  for (let t = 0; t < video.duration && !cancelled; t += dt) {
+    video.currentTime = t;
+    await new Promise((r) => video.addEventListener('seeked', r, { once: true }));
+    processFrame(t);
+    await new Promise((r) => setTimeout(r, 0));
+  }
+}
+
+function processFrame(mediaTime) {
+  // Tid i verkliga sekunder (slow motion-videor spelas upp långsammare än verkligheten).
+  const t = mediaTime / (settings.slowmo || 1);
+  let ts = Math.round(performance.now());
+  if (ts <= lastTs) ts = lastTs + 1;
+  lastTs = ts;
+  const lm = detect(landmarker, video, ts);
+  const res = detector.push({ t, lm, w: video.videoWidth, h: video.videoHeight });
+  lastLm = lm;
+  lastSide = detector.tracker.prev?.side || null;
+  storeSnap(t, lm, lastSide);
+  drawLive(res);
+  updateHud(res);
+  if (video.duration) $('#progress-bar').style.width = `${Math.min(100, (100 * mediaTime) / video.duration).toFixed(1)}%`;
+  if (res.throw) addThrow(res.throw);
+  if (DEBUG && res.rejected) console.log('avvisat kast:', res.rejected.reason);
 }
 
 function storeSnap(t, lm, side) {
-  const fpsCap = 1 / 40;
-  if (t - lastSnapT < fpsCap) return;
+  if (t - lastSnapT < 1 / 45) return;
   lastSnapT = t;
-  const maxDim = 420;
-  const sc = maxDim / Math.max(video.videoWidth, video.videoHeight);
-  let c = snapPool.pop();
-  if (!c) c = document.createElement('canvas');
+  const sc = 420 / Math.max(video.videoWidth, video.videoHeight);
+  const c = snapPool.pop() || document.createElement('canvas');
   c.width = Math.round(video.videoWidth * sc);
   c.height = Math.round(video.videoHeight * sc);
   c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
@@ -212,11 +298,15 @@ function thumbAt(t, color) {
 function drawLive(res) {
   octx.clearRect(0, 0, overlay.width, overlay.height);
   if (lastLm) drawSkeleton(octx, lastLm, lastSide, 1, { armColor: res.status.busy ? '#f5b942' : '#4cc2ff' });
-  // Handledens spår senaste 0,6 s.
   const fr = detector.frames;
   const tEnd = fr.at(-1)?.t ?? 0;
-  const pts = fr.filter((f) => f.body && tEnd - f.t < 0.6).map((f) => f.body.W);
-  drawTrail(octx, pts);
+  drawTrail(octx, fr.filter((f) => f.body && tEnd - f.t < 0.6).map((f) => f.body.W));
+}
+
+function setHud(txt, cls) {
+  const st = $('#hud-status');
+  st.className = 'pill ' + cls;
+  st.querySelector('.txt').textContent = txt;
 }
 
 let lastHud = 0;
@@ -225,35 +315,25 @@ function updateHud(res) {
   if (now - lastHud < 150) return;
   lastHud = now;
   const s = res.status;
-  const st = $('#hud-status');
-  let cls = 'ok', txt = 'Redo – kasta!';
-  if (!s.person) { cls = 'bad'; txt = 'Ingen person i bild'; }
-  else if (!s.arm) { cls = 'warn'; txt = 'Kastarmen syns inte'; }
-  else if (!Number.isFinite(s.cmPerPx)) { cls = 'warn'; txt = 'Visa hela kroppen'; }
-  else if (s.busy) { cls = 'ok'; txt = 'Analyserar kast…'; }
-  st.className = 'pill ' + cls;
-  st.querySelector('.txt').textContent = txt;
-  const checks = [
-    [s.person, 'Person'],
-    [s.arm, 'Kastarm'],
-    [s.legs, 'Ben (skala)'],
-    [fpsEst >= 25, `${Math.round(fpsEst)} bilder/s`],
-  ];
-  $('#hud-checks').innerHTML = checks.map(([ok, l]) => `<span class="${ok ? '' : 'no'}">${ok ? '✓' : '✗'} ${l}</span>`).join('') +
-    (detector.direction ? `<span>Tavlan ${detector.direction > 0 ? '→' : '←'}</span>` : '');
+  if (!s.person) setHud('Ingen person i bild', 'bad');
+  else if (!s.arm) setHud('Kastarmen syns inte', 'warn');
+  else if (!Number.isFinite(s.cmPerPx)) setHud('Fötterna syns inte', 'warn');
+  else setHud(s.busy ? 'Kast hittat – analyserar…' : 'Analyserar…', 'ok');
+  $('#hud-checks').innerHTML = [[s.person, 'Person'], [s.arm, 'Kastarm'], [s.legs, 'Ben (skala)']]
+    .map(([ok, l]) => `<span class="${ok ? '' : 'no'}">${ok ? '✓' : '✗'} ${l}</span>`).join('');
   if (DEBUG) {
     $('#hud-debug').textContent = [
+      `t ${detector.frames.at(-1)?.t.toFixed(2)} s · rate ${video.playbackRate.toFixed(2)}`,
       `fart ${Number.isFinite(s.speed) ? (s.speed / 100).toFixed(2) : '–'} m/s`,
       `cm/px ${Number.isFinite(s.cmPerPx) ? s.cmPerPx.toFixed(3) : '–'} (${detector.scaleSource || '–'})`,
-      `arm ${lastSide || '–'}${detector.tracker.swapped ? ' (bytt)' : ''}`,
-      `modell ${landmarker.delegate}`,
+      `arm ${lastSide || '–'}${detector.tracker.swapped ? ' (bytt)' : ''} · ${landmarker?.delegate}`,
       'avvisade: ' + detector.rejections.slice(-3).map((r) => r.reason).join(' | '),
     ].join('\n');
   }
 }
 
 function updateCount() {
-  $('#hud-count').textContent = `Kast ${current.length}/${settings.darts}`;
+  $('#hud-count').textContent = `Kast ${found.length}/${settings.darts}`;
 }
 
 let flashTimer = 0;
@@ -262,41 +342,51 @@ function flash(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => el.classList.remove('show'), 1200);
+  flashTimer = setTimeout(() => el.classList.remove('show'), 1000);
 }
 
-// ---------- Kast och rundor ----------
-function onThrow(th) {
-  // Ett nytt kast medan resultatet visas = ny runda: stäng resultatet.
-  if (!$('#results').classList.contains('hidden')) hidePanels();
-  const i = current.length;
-  const color = THROW_COLORS[i % THROW_COLORS.length];
+function addThrow(th) {
+  const color = THROW_COLORS[found.length % THROW_COLORS.length];
   th.thumbs = [
     thumbAt(th.tRelease + th.phases.takebackStart, color),
     thumbAt(th.tRelease + th.phases.back, color),
     thumbAt(th.tRelease, color),
   ];
   th.raw = detector.rawWindow(th.tRelease - 2.6, th.tRelease + 0.65);
-  th.id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  current.push(th);
+  found.push(th);
   updateCount();
-  flash(`Kast ${current.length} ✓`);
-  if (current.length >= settings.darts) setTimeout(finishRound, 350);
+  flash(`Kast ${found.length} ✓`);
 }
 
-function undoThrow() {
-  if (!current.length) { flash('Inget kast att ångra'); return; }
-  current.pop();
-  updateCount();
-  flash('Kast borttaget');
+// ---------- Rundor ----------
+function pairHits(round) {
+  const included = round.throws.filter((t) => !t.excluded);
+  round.throws.forEach((t) => { t.hit = null; });
+  included.forEach((t, i) => { t.hit = enrichHit(round.hits?.[i], round.target); });
+  const nh = round.hits?.length || 0;
+  round.notes = [];
+  if (nh && nh !== included.length) {
+    round.notes.push(`${included.length} kast hittades i videon men ${nh} träffar markerades – träffarna kopplas i ordning. Ta bort feldetekterade kast eller ändra träffarna.`);
+  }
 }
 
-function finishRound() {
-  if (!current.length) return;
-  const round = { index: session.rounds.length + 1, throws: current, excluded: [] };
-  current = [];
-  updateCount();
+function finishRound(hits) {
+  const round = {
+    index: (session.rounds.at(-1)?.index || 0) + 1,
+    date: new Date().toISOString(),
+    throws: found,
+    hits,
+    target: settings.target,
+  };
+  found = [];
+  if (!round.throws.length) {
+    showScreen('home');
+    $('#home-status').textContent = 'Inga kast hittades i videon. Kontrollera att hela kroppen syns från sidan och att du valt rätt kasthand. Prova gärna ?debug=1 i adressen.';
+    return;
+  }
+  pairHits(round);
   session.rounds.push(round);
+  saveHistory();
   showRound(round);
 }
 
@@ -308,29 +398,32 @@ function showRound(round) {
   const prev = previousThrows(round);
   const reference = buildReference(prev);
   const included = round.throws.filter((t) => !t.excluded);
-  if (!included.length) { flash('Alla kast är bortvalda'); return; }
-  const evaluation = evaluateRound(included, reference, analysisSettings());
-  const feedback = buildFeedback(evaluation, included);
-  round.headline = feedback.headline;
-  shownRound = round;
   const el = $('#results');
+  if (!included.length) { el.innerHTML = '<p>Alla kast är bortvalda.</p>'; }
+  const evaluation = evaluateRound(included, reference, analysisSettings());
+  const insights = computeInsights([...prev, ...included]);
+  const feedback = buildFeedback(evaluation, included, insights);
+  round.headline = feedback.headline;
   renderRound(el, {
     round: { ...round, throws: included },
     evaluation,
     feedback,
     reference,
     refThrows: prev.slice(-12),
-    settings,
+    settings: { ...settings, target: round.target || settings.target },
+    notes: round.notes || [],
     handlers: {
-      close: hidePanels,
+      close: () => { hidePanels(); showScreen('home'); },
       session: openSession,
+      editHits: () => openMarking(round),
+      newVideo: () => { hidePanels(); showScreen('home'); $('#file-video').click(); },
     },
   });
-  // Lista över bortvalda/tillvalda kast.
   addExcludeControls(el, round);
   $('#session').classList.add('hidden');
   el.classList.remove('hidden');
   el.scrollTop = 0;
+  saveHistory();
 }
 
 function addExcludeControls(el, round) {
@@ -340,27 +433,25 @@ function addExcludeControls(el, round) {
     const b = document.createElement('button');
     b.className = 'secondary';
     b.textContent = t.excluded ? `Ta med kast ${i + 1}` : `Ta bort kast ${i + 1} (feldetekterat)`;
-    b.addEventListener('click', () => { t.excluded = !t.excluded; showRound(round); });
+    b.addEventListener('click', () => { t.excluded = !t.excluded; pairHits(round); showRound(round); });
     box.appendChild(b);
   });
   el.appendChild(box);
 }
 
-function hidePanels() {
-  ['#results', '#session', '#kb'].forEach((s) => $(s).classList.add('hidden'));
-}
-
 function openSession() {
   const el = $('#session');
+  const all = session.rounds.flatMap((r) => r.throws.filter((t) => !t.excluded));
   renderSession(el, {
     rounds: session.rounds,
+    insights: computeInsights(all),
     handlers: {
       close: () => el.classList.add('hidden'),
       export: exportSession,
       clear: () => {
-        if (confirm('Rensa alla rundor i sessionen?')) { session.rounds = []; current = []; updateCount(); openSession(); }
+        if (confirm('Radera all historik?')) { session.rounds = []; saveHistory(); openSession(); }
       },
-      openRound: (idx) => { const r = session.rounds.find((x) => x.index === idx); if (r) showRound(r); },
+      openRound: (idx) => { const r = session.rounds.find((x) => x.index === idx); if (r) { showScreen('analyze'); showRound(r); } },
     },
   });
   $('#results').classList.add('hidden');
@@ -377,22 +468,15 @@ function openKnowledge() {
 function exportSession() {
   const data = {
     app: 'dart-analys',
-    version: 1,
+    version: 2,
     exported: new Date().toISOString(),
     settings,
     analysisSettings: analysisSettings(),
-    video: { width: video.videoWidth, height: video.videoHeight, source },
     rounds: session.rounds.map((r) => ({
-      index: r.index,
-      headline: r.headline,
+      index: r.index, date: r.date, headline: r.headline, hits: r.hits, target: r.target,
       throws: r.throws.map((t) => ({
-        excluded: !!t.excluded,
-        tRelease: t.tRelease,
-        direction: t.direction,
-        metrics: t.metrics,
-        phases: t.phases,
-        quality: t.quality,
-        raw: t.raw,
+        excluded: !!t.excluded, tRelease: t.tRelease, direction: t.direction, metrics: t.metrics,
+        phases: t.phases, quality: t.quality, hit: t.hit, raw: t.raw,
       })),
     })),
   };
@@ -405,4 +489,4 @@ function exportSession() {
 }
 
 // Exponera för felsökning/test.
-window.dartApp = { session, get detector() { return detector; }, settings, showRound, finishRound };
+window.dartApp = { session, settings, showRound, analyzeVideo, get detector() { return detector; }, get running() { return running; } };

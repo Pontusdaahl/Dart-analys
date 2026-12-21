@@ -35,12 +35,23 @@ export const METRICS = [
 
 export const METRIC_BY_KEY = Object.fromEntries(METRICS.map((m) => [m.key, m]));
 
-/** Bygger referens (medel, sd) från tidigare kast i sessionen, eller från valda referenskast. */
+/**
+ * Bygger referens (medel, sd) från tidigare kast.
+ * Om det finns minst 10 kast med markerad träff används den bästa hälften (närmast målet) –
+ * samma idé som Chen m.fl. 2026, som jämför med spelarens bästa kast. Annars alla kast.
+ */
 export function buildReference(throws) {
   if (throws.length < MIN_REFERENCE_THROWS) return null;
-  const ref = { n: throws.length, stats: {} };
+  const withHit = throws.filter((t) => t.hit && Number.isFinite(t.hit.dist));
+  let base = throws;
+  let kind = 'all';
+  if (withHit.length >= 10) {
+    base = withHit.slice().sort((a, b) => a.hit.dist - b.hit.dist).slice(0, Math.max(5, Math.floor(withHit.length / 2)));
+    kind = 'best';
+  }
+  const ref = { n: base.length, kind, stats: {} };
   for (const m of METRICS) {
-    const v = throws.map((t) => t.metrics[m.key]);
+    const v = base.map((t) => t.metrics[m.key]);
     ref.stats[m.key] = { mean: mean(v), sd: sd(v) };
   }
   return ref;

@@ -92,20 +92,33 @@ tavlan/pilens bana) gav bättre träffsäkerhet, kortare förberedelsetid och l�
 armens rörelse). Hitchcock & Sherwood (2018) fann liknande mönster.
 
 **Konsekvens för appen:** Analysera tekniken *mellan* rundorna – men när du står vid linjen och kastar, fokusera på
-målet. Därför visar appen resultat först efter varje runda med 3 pilar, och aldrig medan du kastar.
+målet. Därför filmar du rundan och analyserar videon efteråt.
 
-## 7. Uppskattning av skala och mått
+## 7. Träffbild – koppla tekniken till resultatet
+
+Du klickar ut var varje pil satt. Det ger tre saker:
+
+1. **Förklaring per runda (Fysik).** Om en pil sitter klart högre eller lägre än de andra (≥ 2,5 cm) letar appen
+   efter den release-parameter (vinkel, fart, höjd) som avvek åt samma håll, och anger hur mycket den ensam borde
+   flytta träffen enligt kastbaneformeln. Sidled kan inte förklaras med en sidokamera.
+2. **Referens = dina bästa kast (Forskning).** Med minst 10 markerade kast jämförs nya kast med den bästa hälften
+   (närmast målet) i stället för alla kast. Samma idé som Chen m.fl. (2026), som jämför med spelarens bästa kast.
+3. **Samband i din historik (Dina data).** Med minst 8 markerade kast räknas korrelationen (r) mellan varje mätvärde
+   och träffens höjd/avstånd till målet. Samband med |r| ≥ 0,4 visas. Samband för vinkel, fart och höjd som går åt
+   det håll fysiken förutsäger märks *Fysik*; övriga märks *Dina data* – de är samband, inte bevisade orsaker.
+
+## 8. Uppskattning av skala och mått
 
 - **Kroppsproportioner:** Lår (höft–knä) ≈ 0,245 × kroppslängd och underben (knä–fotled) ≈ 0,246 × kroppslängd
   (Drillis & Contini 1966). Appen använder benens längd i bilden tillsammans med din längd för att räkna om pixlar till
   cm. Felmarginal ungefär ±5 %.
 - **Tavlan:** Bullseyes mitt 1,73 m över golvet. Kastavstånd 2,37 m (stålspets, WDF/PDC) eller 2,44 m (soft-tip).
 
-## 8. Begränsningar – ärligt
+## 9. Begränsningar – ärligt
 
 - En sidokamera ser bara höjdled och djup. Sidled (vänster/höger på tavlan) kräver en kamera framifrån eller på tavlan.
-- Mobilkameran i webbläsaren ger normalt 30 bilder/s (ibland 60). Release tar några millisekunder, så vinkel och
-  hastighet vid release är *uppskattningar*. Med 30 bilder/s är utgångsvinkeln osäker med flera grader per kast.
+- En vanlig mobilvideo har 30 eller 60 bilder/s. Release tar några millisekunder, så vinkel och
+  hastighet vid release är *uppskattningar* (60 bilder/s är klart bättre än 30). Med 30 bilder/s är utgångsvinkeln osäker med flera grader per kast.
   Medelvärden över många kast är betydligt säkrare än enskilda kast.
 - Appen mäter handleden, inte pilen. Handledens bana är en approximation av pilens.
 - Skelettmodellen (MediaPipe Pose) är tränad på vanliga människor och kan ibland blanda ihop höger/vänster sida från

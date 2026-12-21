@@ -1,18 +1,21 @@
 # Dart-analys (prototyp)
 
-En webbapp för mobilen som filmar dina dartkast från sidan, mäter tekniken med skelettspårning och visar
-resultat automatiskt efter varje runda (t.ex. 3 pilar). Allt körs i telefonens webbläsare – ingen video lämnar telefonen.
+En webbapp för mobilen: ladda upp en video av din runda filmad från sidan, klicka ut var pilarna satt, så analyseras
+varje kast med skelettspårning och kopplas till träffbilden. Allt körs i telefonens webbläsare – ingen video lämnar telefonen.
 
 ## Så funkar det
 
 1. Ställ mobilen på stativ **rakt från sidan**, 2,5–3 m bort, i axelhöjd, så att hela kroppen syns.
-2. Öppna appen, fyll i kasthand och längd, tryck **Starta kamera**.
-3. Kasta. Appen känner själv igen varje kast (sikte → uppdrag → release → följ-igenom).
-4. Efter sista pilen i rundan visas resultatet automatiskt (bra att skärmdela till datorn). Nästa runda startar när du kastar igen.
+2. Filma när du kastar en runda (t.ex. 3 pilar). Gärna 60 bilder/s.
+3. Öppna appen → **Välj eller filma video**.
+4. **Klicka ut var pilarna satt** på darttavlan, i kastordning (tryck nära → tavlan zoomar → tryck exakt).
+5. Analysen startar automatiskt och går igenom videon bild för bild. Därefter visas resultatet: teknik per kast,
+   träffbild och vad som förklarar skillnaderna.
 
-Det går också att välja **Analysera video…** och köra en inspelad video.
+Historiken sparas i telefonen, så samband mellan teknik och träff blir tydligare ju fler videor du analyserar.
+Lägg till `?debug=1` i adressen för att se rådata (fart, skala, avvisade kast) under analysen.
 
-Lägg till `?debug=1` i adressen för att se rådata (fart, skala, avvisade kast) i livevyn.
+**Länk:** https://pontusdaahl.github.io/Dart-analys/
 
 ## Vad mäts
 
@@ -22,7 +25,9 @@ Lägg till `?debug=1` i adressen för att se rådata (fart, skala, avvisade kast
 - **Kropp:** huvudrörelse, bålens stabilitet, ändrad framåtlutning
 
 Release-variationen räknas om till **centimeter på tavlan** med kastbanefysik. Efter 6 kast jämförs varje kast med
-**ditt eget** snitt (z-poäng), eftersom forskningen visar att det inte finns ett enda idealkast.
+**ditt eget** snitt (z-poäng), eftersom forskningen visar att det inte finns ett enda idealkast. När du har markerat
+träffar för minst 10 kast jämförs du i stället med **dina bästa kast** (närmast målet), och appen letar samband mellan
+teknik och var pilen landar.
 
 Allt som appen säger är märkt *Forskning*, *Fysik* eller *Tränarpraxis* med källa.
 Se **[docs/KUNSKAPSBAS.md](docs/KUNSKAPSBAS.md)** för underlaget och begränsningarna.
@@ -47,6 +52,6 @@ python3 -m http.server 8000
 
 ## Framtid
 
-- Kamera nr 2 mot tavlan – koppla ihop teknik med var pilen faktiskt landar och hitta *ditt* optimala kast.
-- Spara historik mellan sessioner, välja egna referenskast.
+- Kamera nr 2 mot tavlan – träffar registreras automatiskt i stället för att klickas ut.
+- Välja egna referenskast.
 - Högre bildfrekvens / slow motion-video för säkrare release-värden.
