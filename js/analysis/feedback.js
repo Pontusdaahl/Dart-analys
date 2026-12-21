@@ -1,8 +1,8 @@
 // Gör om en utvärderad runda till ett fåtal prioriterade feedback-punkter.
 // Varje punkt har evidensnivå och källor (se js/knowledge.js och docs/KUNSKAPSBAS.md).
 
-import { FOCUS_TIP } from '../knowledge.js';
-import { insightText } from './insights.js';
+import { FOCUS_TIP } from '../knowledge.js?v=202612211320';
+import { insightText } from './insights.js?v=202612211320';
 
 const f1 = (x) => (Number.isFinite(x) ? x.toFixed(1).replace('.', ',') : '–');
 const f0 = (x) => (Number.isFinite(x) ? Math.round(x).toString() : '–');

@@ -1,6 +1,6 @@
 // Ritning: skelett på video/bilder och kastbanor som SVG.
 
-import { SKELETON_EDGES, SIDE } from '../analysis/landmarks.js';
+import { SKELETON_EDGES, SIDE } from '../analysis/landmarks.js?v=202612211320';
 
 export const THROW_COLORS = ['#4cc2ff', '#f5b942', '#c77dff', '#3ecf8e', '#ff8fab', '#ffd166', '#9ad1d4', '#f28482', '#b8f2e6'];
 

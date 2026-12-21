@@ -52,6 +52,10 @@ python3 -m http.server 8000
 
 Öppna sedan `http://localhost:8000` i datorn. För mobilen behövs en HTTPS-adress, t.ex. GitHub Pages.
 
+## Publicera en ändring
+
+Kör `node tools/bump-version.mjs` före commit, så att webbläsare inte blandar gamla och nya filer ur cachen.
+
 ## Framtid
 
 - Kamera nr 2 mot tavlan – träffar registreras automatiskt i stället för att klickas ut.

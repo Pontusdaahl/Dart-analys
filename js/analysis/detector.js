@@ -4,10 +4,10 @@
 //   sikte  -> uppdrag (handen går bakåt) -> längst bak -> acceleration -> release -> följ-igenom
 // Release = ögonblicket med högst handledshastighet (samma definition som Chen m.fl. 2026).
 
-import { ArmTracker, extractBody } from './landmarks.js';
-import { localQuad, fillGaps, median, mean, jointAngle, DEG } from './mathutil.js';
-import { ANTHRO } from '../knowledge.js';
-import { operatingPoint, impactHeight } from './physics.js';
+import { ArmTracker, extractBody } from './landmarks.js?v=202612211320';
+import { localQuad, fillGaps, median, mean, jointAngle, DEG } from './mathutil.js?v=202612211320';
+import { ANTHRO } from '../knowledge.js?v=202612211320';
+import { operatingPoint, impactHeight } from './physics.js?v=202612211320';
 
 const PRE = 2.6; // s före release som sparas för analys
 const POST = 0.65; // s efter release som väntas in innan analys

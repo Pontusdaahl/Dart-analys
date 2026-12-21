@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f1115">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>Dart-analys</title>
-  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/app.css?v=202612211320">
 </head>
 <body>
   <!-- 1. Start: välj video -->
@@ -119,6 +119,15 @@
   <section id="session" class="overlay-panel hidden"></section>
   <section id="kb" class="overlay-panel hidden"></section>
 
-  <script type="module" src="js/app.js"></script>
+  <script>
+    // Om appen inte startar (t.ex. blandning av gamla och nya filer i cachen) – visa ett tydligt meddelande.
+    setTimeout(function () {
+      if (!window.dartApp) {
+        var el = document.getElementById('home-status');
+        if (el) el.innerHTML = '<b style="color:#ff6b6b">Appen kunde inte starta.</b> Ladda om sidan (dator: Ctrl+Shift+R / Cmd+Shift+R).';
+      }
+    }, 6000);
+  </script>
+  <script type="module" src="js/app.js?v=202612211320"></script>
 </body>
 </html>

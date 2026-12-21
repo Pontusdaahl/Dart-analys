@@ -1,8 +1,8 @@
 // Beskrivning av alla mätvärden + utvärdering av en runda mot din referens.
 
-import { mean, sd } from './mathutil.js';
-import { Z_TIERS, MIN_REFERENCE_THROWS } from '../knowledge.js';
-import { operatingPoint } from './physics.js';
+import { mean, sd } from './mathutil.js?v=202612211320';
+import { Z_TIERS, MIN_REFERENCE_THROWS } from '../knowledge.js?v=202612211320';
+import { operatingPoint } from './physics.js?v=202612211320';
 
 // tol: startvärde för "normal" variation (±) innan egen referens finns (tränarpraxis/uppskattning).
 // noise: ungefärlig mätosäkerhet per kast vid ~30 bilder/s – golv för standardavvikelsen i z-beräkningen.

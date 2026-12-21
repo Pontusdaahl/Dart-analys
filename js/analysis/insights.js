@@ -1,8 +1,8 @@
 // Kopplar teknik till träffbild: träffdata per kast och samband mellan mätvärden och var pilen landade.
 
-import { scoreAt, targetPoint } from '../ui/board.js';
-import { METRICS } from './metrics.js';
-import { mean } from './mathutil.js';
+import { scoreAt, targetPoint } from '../ui/board.js?v=202612211320';
+import { METRICS } from './metrics.js?v=202612211320';
+import { mean } from './mathutil.js?v=202612211320';
 
 /** Lägger till poäng och avvikelse från målet (mm) på en markerad träff. */
 export function enrichHit(hit, target) {

@@ -1,14 +1,14 @@
 // Huvudprogram: välj video -> klicka ut träffar -> analysera varje bildruta -> resultat per runda.
 
-import { createPoseLandmarker, createDemoLandmarker, detect } from './pose.js';
-import { ThrowDetector } from './analysis/detector.js';
-import { evaluateRound, buildReference } from './analysis/metrics.js';
-import { buildFeedback } from './analysis/feedback.js';
-import { enrichHit, computeInsights } from './analysis/insights.js';
-import { drawSkeleton, drawTrail, THROW_COLORS } from './ui/draw.js';
-import { BoardPicker } from './ui/board.js';
-import { renderRound, renderSession, renderKnowledge } from './ui/results.js';
-import { BOARD } from './knowledge.js';
+import { createPoseLandmarker, createDemoLandmarker, detect } from './pose.js?v=202612211320';
+import { ThrowDetector } from './analysis/detector.js?v=202612211320';
+import { evaluateRound, buildReference } from './analysis/metrics.js?v=202612211320';
+import { buildFeedback } from './analysis/feedback.js?v=202612211320';
+import { enrichHit, computeInsights } from './analysis/insights.js?v=202612211320';
+import { drawSkeleton, drawTrail, THROW_COLORS } from './ui/draw.js?v=202612211320';
+import { BoardPicker } from './ui/board.js?v=202612211320';
+import { renderRound, renderSession, renderKnowledge } from './ui/results.js?v=202612211320';
+import { BOARD } from './knowledge.js?v=202612211320';
 
 const $ = (s) => document.querySelector(s);
 const DEBUG = new URLSearchParams(location.search).has('debug');

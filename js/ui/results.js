@@ -1,11 +1,11 @@
 // Resultatvy för en runda, sessionsöversikt och kunskapsbas.
 
-import { METRICS, METRIC_BY_KEY } from '../analysis/metrics.js';
-import { fmt } from '../analysis/feedback.js';
-import { EVIDENCE, SOURCES, MIN_REFERENCE_THROWS } from '../knowledge.js';
-import { trajectorySVG, sparkline, THROW_COLORS } from './draw.js';
-import { boardSVG } from './board.js';
-import { insightText } from '../analysis/insights.js';
+import { METRICS, METRIC_BY_KEY } from '../analysis/metrics.js?v=202612211320';
+import { fmt } from '../analysis/feedback.js?v=202612211320';
+import { EVIDENCE, SOURCES, MIN_REFERENCE_THROWS } from '../knowledge.js?v=202612211320';
+import { trajectorySVG, sparkline, THROW_COLORS } from './draw.js?v=202612211320';
+import { boardSVG } from './board.js?v=202612211320';
+import { insightText } from '../analysis/insights.js?v=202612211320';
 
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const f1 = (x) => (Number.isFinite(x) ? x.toFixed(1).replace('.', ',') : '–');
