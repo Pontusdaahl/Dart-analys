@@ -1,6 +1,6 @@
 // Huvudprogram: välj video -> klicka ut träffar -> analysera varje bildruta -> resultat per runda.
 
-import { createPoseLandmarker, detect } from './pose.js';
+import { createPoseLandmarker, createDemoLandmarker, detect } from './pose.js';
 import { ThrowDetector } from './analysis/detector.js';
 import { evaluateRound, buildReference } from './analysis/metrics.js';
 import { buildFeedback } from './analysis/feedback.js';
@@ -19,7 +19,10 @@ const HISTORY_KEY = 'dartanalys.history.v1';
 const defaults = { hand: 'right', heightCm: 180, darts: 3, target: 't20', oche: 'steel', model: 'full', slowmo: 1 };
 const settings = { ...defaults, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
 
+let demoMode = false;
+
 function analysisSettings() {
+  if (demoMode) return { hand: 'right', heightCm: 180, ocheM: 2.37, targetHeightM: BOARD.bullHeight + BOARD.t20Offset, target: 't20' };
   return {
     hand: settings.hand,
     heightCm: +settings.heightCm || 180,
@@ -54,7 +57,7 @@ function loadHistory() {
 }
 
 function saveHistory() {
-  const slim = session.rounds.map((r) => ({
+  const slim = session.rounds.filter((r) => !r.demo).map((r) => ({
     index: r.index, date: r.date, headline: r.headline, hits: r.hits, target: r.target, notes: r.notes,
     throws: r.throws.map((t) => ({
       tRelease: t.tRelease, direction: t.direction, metrics: t.metrics, path: t.path, release: t.release,
@@ -70,6 +73,7 @@ function saveHistory() {
 
 // ---------- Tillstånd ----------
 let landmarker = null;
+let currentModel = null;
 let detector = null;
 const video = $('#video');
 const overlay = $('#overlay');
@@ -96,10 +100,16 @@ $('#file-video').addEventListener('change', (e) => {
   const f = e.target.files?.[0];
   e.target.value = '';
   if (!f) return;
+  demoMode = false;
   pendingFile = f;
   openMarking(null);
   // Ladda modellen i bakgrunden medan träffarna markeras.
   ensureModel().catch((err) => console.error(err));
+});
+$('#btn-demo').addEventListener('click', () => {
+  demoMode = true;
+  pendingFile = 'demo/demo.mp4';
+  openMarking(null, 3);
 });
 $('#link-kb').addEventListener('click', (e) => { e.preventDefault(); openKnowledge(); });
 $('#btn-history').addEventListener('click', openSession);
@@ -119,6 +129,12 @@ function hidePanels() {
 }
 
 let modelPromise = null;
+let demoLandmarker = null;
+async function activeLandmarker() {
+  if (demoMode) return (demoLandmarker ||= await createDemoLandmarker());
+  return ensureModel();
+}
+
 function ensureModel() {
   if (landmarker && landmarker.modelName === settings.model) return Promise.resolve(landmarker);
   if (modelPromise && modelPromise.modelName === settings.model) return modelPromise;
@@ -135,9 +151,9 @@ function ensureModel() {
 }
 
 // ---------- Markera träffar ----------
-function openMarking(round) {
+function openMarking(round, forceCount) {
   editRound = round;
-  const count = round ? round.throws.filter((t) => !t.excluded).length || settings.darts : settings.darts;
+  const count = forceCount || (round ? round.throws.filter((t) => !t.excluded).length || settings.darts : settings.darts);
   showScreen('mark');
   picker = new BoardPicker($('#board-picker'), {
     count,
@@ -147,6 +163,7 @@ function openMarking(round) {
     onDone: (hits) => setTimeout(() => finishMarking(hits), 500),
   });
   $('#btn-mark-skip').textContent = round ? 'Avbryt' : 'Hoppa över';
+  $('#mark-demo').classList.toggle('hidden', !demoMode || !!round);
   updateMarkUi([], count);
 }
 
@@ -181,10 +198,11 @@ async function analyzeVideo(file, hits) {
   lastSnapT = -1;
   lastTs = 0;
   updateCount();
+  let model;
   try {
-    await ensureModel();
+    model = await activeLandmarker();
     video.srcObject = null;
-    video.src = URL.createObjectURL(file);
+    video.src = typeof file === 'string' ? file : URL.createObjectURL(file);
     video.muted = true;
     await new Promise((res, rej) => {
       if (video.readyState >= 1) return res();
@@ -193,6 +211,7 @@ async function analyzeVideo(file, hits) {
     });
     overlay.width = video.videoWidth;
     overlay.height = video.videoHeight;
+    currentModel = model;
     detector = new ThrowDetector(analysisSettings());
     setHud('Analyserar…', 'ok');
     running = true;
@@ -253,11 +272,11 @@ async function runSeeking() {
 
 function processFrame(mediaTime) {
   // Tid i verkliga sekunder (slow motion-videor spelas upp långsammare än verkligheten).
-  const t = mediaTime / (settings.slowmo || 1);
+  const t = mediaTime / (demoMode ? 1 : settings.slowmo || 1);
   let ts = Math.round(performance.now());
   if (ts <= lastTs) ts = lastTs + 1;
   lastTs = ts;
-  const lm = detect(landmarker, video, ts);
+  const lm = detect(currentModel, video, ts, mediaTime);
   const res = detector.push({ t, lm, w: video.videoWidth, h: video.videoHeight });
   lastLm = lm;
   lastSide = detector.tracker.prev?.side || null;
@@ -326,14 +345,14 @@ function updateHud(res) {
       `t ${detector.frames.at(-1)?.t.toFixed(2)} s · rate ${video.playbackRate.toFixed(2)}`,
       `fart ${Number.isFinite(s.speed) ? (s.speed / 100).toFixed(2) : '–'} m/s`,
       `cm/px ${Number.isFinite(s.cmPerPx) ? s.cmPerPx.toFixed(3) : '–'} (${detector.scaleSource || '–'})`,
-      `arm ${lastSide || '–'}${detector.tracker.swapped ? ' (bytt)' : ''} · ${landmarker?.delegate}`,
+      `arm ${lastSide || '–'}${detector.tracker.swapped ? ' (bytt)' : ''} · ${currentModel?.delegate}`,
       'avvisade: ' + detector.rejections.slice(-3).map((r) => r.reason).join(' | '),
     ].join('\n');
   }
 }
 
 function updateCount() {
-  $('#hud-count').textContent = `Kast ${found.length}/${settings.darts}`;
+  $('#hud-count').textContent = `Kast ${found.length}/${demoMode ? 3 : settings.darts}`;
 }
 
 let flashTimer = 0;
@@ -376,7 +395,8 @@ function finishRound(hits) {
     date: new Date().toISOString(),
     throws: found,
     hits,
-    target: settings.target,
+    target: demoMode ? 't20' : settings.target,
+    demo: demoMode,
   };
   found = [];
   if (!round.throws.length) {
@@ -391,7 +411,7 @@ function finishRound(hits) {
 }
 
 function previousThrows(round) {
-  return session.rounds.filter((r) => r.index < round.index).flatMap((r) => r.throws.filter((t) => !t.excluded));
+  return session.rounds.filter((r) => r.index < round.index && !!r.demo === !!round.demo).flatMap((r) => r.throws.filter((t) => !t.excluded));
 }
 
 function showRound(round) {

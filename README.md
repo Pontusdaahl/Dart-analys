@@ -17,6 +17,8 @@ Lägg till `?debug=1` i adressen för att se rådata (fart, skala, avvisade kast
 
 **Länk:** https://pontusdaahl.github.io/Dart-analys/
 
+Ingen video? Tryck **▶ Prova demo** – en simulerad spelare kastar 3 pilar (`demo/`, skapas med `node tools/make-demo-pose.mjs && python3 tools/render-demo.py`). I demon kommer skelettet från simuleringen, inte från MediaPipe.
+
 ## Vad mäts
 
 - **Release:** utgångsvinkel, handledsfart, releasehöjd, hur långt fram, tidskänslighet

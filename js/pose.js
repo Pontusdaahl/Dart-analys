@@ -34,8 +34,20 @@ export async function createPoseLandmarker(model = 'full', onStatus = () => {}) 
   }
 }
 
+/** Demoläge: ett "skelett" som läser färdiga landmärken för demovideon (simulerad spelare). */
+export async function createDemoLandmarker(url = 'demo/demo-pose.json') {
+  const data = await (await fetch(url)).json();
+  return { demo: true, data, delegate: 'demo', modelName: 'demo', close() {} };
+}
+
 /** Kör modellen på aktuell videobild. Returnerar landmärken i pixlar eller null. */
-export function detect(landmarker, video, timestampMs) {
+export function detect(landmarker, video, timestampMs, mediaTime = video.currentTime) {
+  if (landmarker.demo) {
+    const d = landmarker.data;
+    const f = d.frames[Math.min(d.frames.length - 1, Math.max(0, Math.round(mediaTime * d.fps)))];
+    const sx = video.videoWidth / d.width, sy = video.videoHeight / d.height;
+    return f ? f.map(([x, y, v]) => ({ x: x * sx, y: y * sy, v })) : null;
+  }
   const res = landmarker.detectForVideo(video, timestampMs);
   const pose = res?.landmarks?.[0];
   if (!pose) return null;
